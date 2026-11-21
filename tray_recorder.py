@@ -1,0 +1,219 @@
+"""Visible, opt-in Windows tray recorder. Captures mouse input only."""
+import ctypes
+import logging
+import os
+import threading
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+from pynput import mouse
+import pystray
+
+from recording import Recording
+from export_microbot import export_microbot
+from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
+from generate_java import generate as generate_java, OUTPUT_JAVA
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "recordings"
+MICROBOT_EXPORTS = ROOT / "microbot-exports"
+
+# Create both folders immediately so they're visible from the start.
+DATA.mkdir(parents=True, exist_ok=True)
+MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+
+
+def desktop_metadata():
+    user32 = ctypes.windll.user32
+    return {"desktop": {
+        "x": user32.GetSystemMetrics(76), "y": user32.GetSystemMetrics(77),
+        "width": user32.GetSystemMetrics(78), "height": user32.GetSystemMetrics(79),
+    }, "platform": "Windows", "capture": ["move", "click", "scroll"],
+        "sampling": "all mouse callbacks delivered by pynput; no artificial resampling"}
+
+
+def tray_image(active):
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((12, 5, 52, 59), radius=18,
+                           fill="#dc4545" if active else "#718096",
+                           outline="white", width=3)
+    draw.line((32, 7, 32, 27), fill="white", width=3)
+    draw.line((14, 28, 50, 28), fill="white", width=3)
+    return image
+
+
+class App:
+    def __init__(self):
+        self._lock = threading.RLock()
+        self.recording = None
+        self.last_path = None
+        self.listener = mouse.Listener(on_move=self.on_move,
+                                       on_click=self.on_click,
+                                       on_scroll=self.on_scroll)
+        self.icon = pystray.Icon("MouseRecorder", tray_image(False),
+                                 "Mouse Recorder — PAUSED", menu=pystray.Menu(
+            pystray.MenuItem("Start recording", self.start,
+                             enabled=lambda item: self.recording is None, default=True),
+            pystray.MenuItem("Pause / save recording", self.pause,
+                             enabled=lambda item: self.recording is not None),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Open recordings folder", self.open_folder),
+            pystray.MenuItem("Export last session for MicroBot", self.export_last,
+                             enabled=lambda item: self.last_path is not None and self.recording is None),
+            pystray.MenuItem("Open MicroBot exports folder", self.open_microbot_folder),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Compile all recordings → my_flows.json", self.compile_flows,
+                             enabled=lambda item: self.recording is None),
+            pystray.MenuItem("Exit", self.exit),
+        ))
+
+    def update(self):
+        active = self.recording is not None
+        self.icon.icon = tray_image(active)
+        self.icon.title = "Mouse Recorder — " + ("RECORDING" if active else "PAUSED")
+        self.icon.update_menu()
+
+    def start(self, icon=None, item=None):
+        with self._lock:
+            if self.recording:
+                return
+            try:
+                self.recording = Recording(DATA, desktop_metadata())
+                self.last_path = self.recording.path
+            except Exception as exc:
+                logging.exception("Cannot start recording")
+                self.icon.notify(str(exc), "Mouse Recorder: cannot start")
+        self.update()
+
+    def pause(self, icon=None, item=None):
+        with self._lock:
+            recording, self.recording = self.recording, None
+        if recording:
+            recording.close()
+            if recording.error:
+                logging.error("Recording failed: %s", recording.error)
+                self.icon.notify("Recording stopped: " + recording.error,
+                                 "Mouse Recorder: save error")
+            elif recording.dropped:
+                self.icon.notify(f"Saved, but {recording.dropped} events were dropped.",
+                                 "Mouse Recorder")
+        self.update()
+
+    def emit(self, kind, **fields):
+        with self._lock:
+            if self.recording:
+                self.recording.add(kind, **fields)
+
+    def on_move(self, x, y):
+        self.emit("move", x=int(x), y=int(y))
+
+    def on_click(self, x, y, button, pressed):
+        self.emit("click", x=int(x), y=int(y), button=button.name, pressed=pressed)
+
+    def on_scroll(self, x, y, dx, dy):
+        self.emit("scroll", x=int(x), y=int(y), dx=dx, dy=dy)
+
+    def open_folder(self, icon=None, item=None):
+        DATA.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(DATA))
+
+    def export_last(self, icon=None, item=None):
+        try:
+            MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+            dest = MICROBOT_EXPORTS / (self.last_path.stem + ".microbot.jsonl")
+            path, count = export_microbot(self.last_path, destination=dest)
+            self.icon.notify(f"Exported {count} events → microbot-exports/{path.name}",
+                             "Mouse Recorder")
+        except FileExistsError:
+            self.icon.notify("Already exported. See microbot-exports folder.",
+                             "Mouse Recorder")
+        except Exception as exc:
+            logging.exception("Export failed")
+            self.icon.notify(str(exc), "Mouse Recorder: export failed")
+
+    def open_microbot_folder(self, icon=None, item=None):
+        MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(MICROBOT_EXPORTS))
+
+    def compile_flows(self, icon=None, item=None):
+        def _run():
+            try:
+                result = compile_flows(RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX)
+                if not result:
+                    self.icon.notify("No recordings found. Record some mouse activity first.",
+                                     "Mouse Recorder")
+                    return
+                n = result["stats"]["representative_flows"]
+                events = result["stats"]["total_move_events"]
+                # Also generate the Java file
+                java_path, n_rec, n_fb = generate_java()
+                self.icon.notify(
+                    f"{n} flows from {events} events -> my_flows.json + FlowTemplates.java",
+                    "Mouse Recorder")
+            except Exception as exc:
+                logging.exception("Compile flows failed")
+                self.icon.notify(str(exc), "Mouse Recorder: compile failed")
+        threading.Thread(target=_run, daemon=True).start()
+
+    def exit(self, icon=None, item=None):
+        self.pause()
+        self.listener.stop()
+        self.icon.stop()
+
+    def watch_health(self):
+        while not self._done.wait(1):
+            with self._lock:
+                failed = self.recording and self.recording.error
+            if failed:
+                self.pause()
+            if not self.listener.is_alive():
+                logging.error("Mouse input listener stopped unexpectedly")
+                self.icon.notify("Mouse input stopped. Please restart the recorder.",
+                                 "Mouse Recorder")
+                self.exit()
+                return
+
+    def run(self):
+        self._done = threading.Event()
+        self.listener.start()
+        threading.Thread(target=self.watch_health, daemon=True).start()
+        try:
+            self.icon.run()
+        finally:
+            self._done.set()
+            self.pause()
+            self.listener.stop()
+
+
+def main():
+    # Keep callback coordinates consistent across mixed-DPI monitors.
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        ctypes.windll.user32.SetProcessDPIAware()
+    # A named mutex prevents accidental duplicate recorder instances.
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    handle = kernel32.CreateMutexW(None, False, "Local\\MouseRecorderTray")
+    if not handle:
+        raise ctypes.WinError()
+    if kernel32.GetLastError() == 183:
+        ctypes.windll.user32.MessageBoxW(None, "Mouse Recorder is already in the system tray.",
+                                        "Mouse Recorder", 0x40)
+        return
+    logging.basicConfig(filename=ROOT / "recorder.log", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        App().run()
+    except Exception:
+        logging.exception("Recorder stopped")
+        ctypes.windll.user32.MessageBoxW(None, "Recorder stopped. See recorder.log for details.",
+                                        "Mouse Recorder", 0x10)
+    finally:
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle(handle)
+
+
+if __name__ == "__main__":
+    main()
