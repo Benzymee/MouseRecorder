@@ -171,63 +171,70 @@ class App:
         MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
         os.startfile(str(MICROBOT_EXPORTS))
 
+    def _run_dialog(self, title, body):
+        """Run a Tk dialog on its own thread; a missing/broken Tk must not crash the app."""
+        def run():
+            root = None
+            try:
+                import tkinter as tk
+                from tkinter import filedialog, messagebox, simpledialog
+                root = tk.Tk()
+                root.withdraw()
+                body(root, messagebox, filedialog, simpledialog)
+            except Exception as exc:
+                logging.exception("%s failed", title)
+                try:
+                    self.icon.notify(str(exc), title + " failed")
+                except Exception:
+                    logging.exception("Cannot notify failure")
+            finally:
+                if root is not None:
+                    try:
+                        root.destroy()
+                    except Exception:
+                        logging.exception("Cannot close dialog")
+        threading.Thread(target=run, daemon=True).start()
+
     def export_canvas(self, icon=None, item=None):
         # A separate Tk thread keeps this optional dialog away from the tray loop.
         source = self.last_path
-        def run():
-            import tkinter as tk
-            from tkinter import messagebox, simpledialog
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                text = simpledialog.askstring(
-                    "Canvas export",
-                    "Enter the fixed game canvas rectangle in desktop pixels:\n"
-                    "left, top, width, height\n\n"
-                    "Only use bounds measured for this entire recording. "
-                    "Moving, resizing or DPI scaling can invalidate them. "
-                    "This export is not a validated replay macro.", parent=root)
-                if text is None:
-                    return
-                canvas = parse_canvas(text)
-                MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
-                dest = MICROBOT_EXPORTS / (source.stem + ".canvas.microbot.jsonl")
-                path, count = export_microbot(source, destination=dest, canvas=canvas)
-                messagebox.showinfo("Canvas export", f"Exported {count} events to {path.name}.", parent=root)
-            except Exception as exc:
-                logging.exception("Canvas export failed")
-                messagebox.showerror("Canvas export failed", str(exc), parent=root)
-            finally:
-                root.destroy()
-        threading.Thread(target=run, daemon=True).start()
+
+        def body(root, messagebox, filedialog, simpledialog):
+            text = simpledialog.askstring(
+                "Canvas export",
+                "Enter the fixed game canvas rectangle in desktop pixels:\n"
+                "left, top, width, height\n\n"
+                "Only use bounds measured for this entire recording. "
+                "Moving, resizing or DPI scaling can invalidate them. "
+                "This export is not a validated replay macro.", parent=root)
+            if text is None:
+                return
+            canvas = parse_canvas(text)
+            MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+            dest = MICROBOT_EXPORTS / (source.stem + ".canvas.microbot.jsonl")
+            path, count = export_microbot(source, destination=dest, canvas=canvas)
+            messagebox.showinfo("Canvas export", f"Exported {count} events to {path.name}.", parent=root)
+
+        self._run_dialog("Canvas export", body)
 
     def import_game_recording(self, icon=None, item=None):
-        def run():
-            import tkinter as tk
-            from tkinter import filedialog, messagebox
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                messagebox.showinfo("Import Microbot recording",
-                    "First stop Microbot's Mouse Macro Recorder. Select its finished JSONL file. "
-                    "The import copies data locally and does not replay input.", parent=root)
-                source = filedialog.askopenfilename(parent=root, title="Select a Microbot JSONL recording",
-                    initialdir=str(Path.home() / ".runelite" / "mouse-macro-recordings"),
-                    filetypes=[("JSONL recordings", "*.jsonl"), ("All files", "*.*")])
-                if not source:
-                    return
-                include = messagebox.askyesno("Include game context?",
-                    "Include recorded menu entries and modifier keys? These may contain sensitive "
-                    "game information. Choose No for movement and button events only.", parent=root)
-                path, count = import_microbot(source, DATA, include_context=include)
-                messagebox.showinfo("Import complete", f"Imported {count} events to {path.name}.\n\n"
-                    "Run Analyze recordings to include it. Microbot's source has no dropped-event counter.", parent=root)
-            except Exception as exc:
-                logging.exception("Microbot import failed")
-                messagebox.showerror("Import failed", str(exc), parent=root)
-            finally:
-                root.destroy()
-        threading.Thread(target=run, daemon=True).start()
+        def body(root, messagebox, filedialog, simpledialog):
+            messagebox.showinfo("Import Microbot recording",
+                "First stop Microbot's Mouse Macro Recorder. Select its finished JSONL file. "
+                "The import copies data locally and does not replay input.", parent=root)
+            source = filedialog.askopenfilename(parent=root, title="Select a Microbot JSONL recording",
+                initialdir=str(Path.home() / ".runelite" / "mouse-macro-recordings"),
+                filetypes=[("JSONL recordings", "*.jsonl"), ("All files", "*.*")])
+            if not source:
+                return
+            include = messagebox.askyesno("Include game context?",
+                "Include recorded menu entries and modifier keys? These may contain sensitive "
+                "game information. Choose No for movement and button events only.", parent=root)
+            path, count = import_microbot(source, DATA, include_context=include)
+            messagebox.showinfo("Import complete", f"Imported {count} events to {path.name}.\n\n"
+                "Run Analyze recordings to include it. Microbot's source has no dropped-event counter.", parent=root)
+
+        self._run_dialog("Microbot import", body)
 
     def compile_flows(self, icon=None, item=None):
         def _run():
@@ -260,67 +267,49 @@ class App:
         return analyze_tag
 
     def activate_flows(self, icon=None, item=None):
-        def run():
-            import tkinter as tk
-            from tkinter import messagebox
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                source = MICROBOT_EXPORTS / "my_flows-distance.json"
-                destination = MICROBOT_EXPORTS / "my_flows-all.json"
-                if not source.is_file():
-                    messagebox.showerror("No analyzed flows", "First choose Analyze recordings and open report.", parent=root)
-                    return
-                ensure_current_analysis(source, MICROBOT_EXPORTS / "mouse-paths.json")
-                if not messagebox.askyesno(
-                        "Use analyzed flows?",
-                        "Replace my_flows-all.json with your analyzed profile? "
-                        "A backup of the existing file will be kept.\n\n"
-                        "This affects compatible Ben scripts configured for that file. "
-                        "Older plugins use the flows but ignore distance groups.", parent=root):
-                    return
-                backup, count = activate_profile(source, destination)
-                messagebox.showinfo("Profile activated", f"Installed {count} flows.\nBackup: {backup.name if backup else 'none (first install)'}\n\nRestart or reload your script if needed.", parent=root)
-            except Exception as exc:
-                logging.exception("Profile activation failed")
-                messagebox.showerror("Profile activation failed", str(exc), parent=root)
-            finally:
-                root.destroy()
-        threading.Thread(target=run, daemon=True).start()
+        def body(root, messagebox, filedialog, simpledialog):
+            source = MICROBOT_EXPORTS / "my_flows-distance.json"
+            destination = MICROBOT_EXPORTS / "my_flows-all.json"
+            if not source.is_file():
+                messagebox.showerror("No analyzed flows", "First choose Analyze recordings and open report.", parent=root)
+                return
+            ensure_current_analysis(source, MICROBOT_EXPORTS / "mouse-paths.json")
+            if not messagebox.askyesno(
+                    "Use analyzed flows?",
+                    "Replace my_flows-all.json with your analyzed profile? "
+                    "A backup of the existing file will be kept.\n\n"
+                    "This affects compatible Ben scripts configured for that file. "
+                    "Older plugins use the flows but ignore distance groups.", parent=root):
+                return
+            backup, count = activate_profile(source, destination)
+            messagebox.showinfo("Profile activated", f"Installed {count} flows.\nBackup: {backup.name if backup else 'none (first install)'}\n\nRestart or reload your script if needed.", parent=root)
+
+        self._run_dialog("Profile activation", body)
 
     def toggle_shape(self, icon=None, item=None):
-        def run():
-            import tkinter as tk
-            from tkinter import messagebox
-            root = tk.Tk()
-            root.withdraw()
+        def body(root, messagebox, filedialog, simpledialog):
+            target = MICROBOT_EXPORTS / "my_flows-all.json"
+            if not target.is_file():
+                messagebox.showerror("No profile", "Activate an analyzed profile first.", parent=root)
+                return
+            current = False
             try:
-                target = MICROBOT_EXPORTS / "my_flows-all.json"
-                if not target.is_file():
-                    messagebox.showerror("No profile", "Activate an analyzed profile first.", parent=root)
-                    return
-                current = False
-                try:
-                    current = bool(json.loads(target.read_text(encoding="utf-8")).get("apply_shape"))
-                except (OSError, ValueError):
-                    pass
-                if not messagebox.askyesno(
-                        "Recorded movement shape",
-                        ("Turn OFF" if current else "Turn ON") + " recorded curve shape for movements?\n\n"
-                        "This changes only how far a movement bows away from the straight line, "
-                        "using your recorded average. It does not replay positions or clicks. "
-                        "It is an opt-in extra and has not been verified in game; turn it off "
-                        "if movement looks wrong.", parent=root):
-                    return
-                state = set_apply_shape(target, not current)
-                messagebox.showinfo("Movement shape", ("Enabled." if state else "Disabled.")
-                                    + "\n\nReload the script or restart Microbot to apply.", parent=root)
-            except Exception as exc:
-                logging.exception("Shape toggle failed")
-                messagebox.showerror("Movement shape failed", str(exc), parent=root)
-            finally:
-                root.destroy()
-        threading.Thread(target=run, daemon=True).start()
+                current = bool(json.loads(target.read_text(encoding="utf-8")).get("apply_shape"))
+            except (OSError, ValueError):
+                pass
+            if not messagebox.askyesno(
+                    "Recorded movement shape",
+                    ("Turn OFF" if current else "Turn ON") + " recorded curve shape for movements?\n\n"
+                    "This changes only how far a movement bows away from the straight line, "
+                    "using your recorded average. It does not replay positions or clicks. "
+                    "It is an opt-in extra and has not been verified in game; turn it off "
+                    "if movement looks wrong.", parent=root):
+                return
+            state = set_apply_shape(target, not current)
+            messagebox.showinfo("Movement shape", ("Enabled." if state else "Disabled.")
+                                + "\n\nReload the script or restart Microbot to apply.", parent=root)
+
+        self._run_dialog("Movement shape", body)
 
     def analyze_recordings(self, icon=None, item=None, tag=None):
         with self._lock:
