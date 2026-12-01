@@ -197,6 +197,7 @@ def write_outputs(report, samples, output):
     if flows:
         payload = {"version": 2, "source": "MouseRecorder sampled analysis",
                    "flows": flows, "distance_groups": bins,
+                   "original_flow_fraction": 0.05,
                    "stats": report["summary"]}
         # Never expose a partially written dataset to a running client.
         temp = None

@@ -68,6 +68,7 @@ class AnalysisTests(unittest.TestCase):
             output = json.loads((Path(folder) / "out" / "my_flows-distance.json").read_text())
             self.assertEqual(output["distance_groups"]["short"], [0, 1])
             self.assertEqual(len(output["flows"]), 2)
+            self.assertEqual(output["original_flow_fraction"], 0.05)
 
     def test_tag_and_quality_filters(self):
         with tempfile.TemporaryDirectory() as folder:

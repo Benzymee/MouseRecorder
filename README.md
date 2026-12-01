@@ -72,6 +72,17 @@ indexes to select by distance. Empty analysis leaves any previous distance file
 unchanged. The tray compiler still writes `my_flows.json`; if a plugin is
 configured for `my_flows-all.json`, compiling here does not refresh that file.
 The normalized paths are for offline analysis, not replay.
+The distance export requests a 5% mix from the original flow manager via
+`original_flow_fraction`; only bridges supporting that optional field use it.
+The original manager may itself be custom. Change the value from 0 to 0.5 before
+loading the file if your compatible bridge supports this setting.
+
+To use the all-session analysis with Ben scripts configured for the default
+`my_flows-all.json`, choose **Use analyzed flows in Ben scripts…** and confirm.
+The recorder validates the profile, saves a timestamped backup of the existing
+file, then replaces it atomically. No profile is activated automatically. Reload
+the relevant script if necessary; it must have custom mouse data enabled. Older
+plugins may use the flat flows but ignore distance groups and mix settings.
 
 Recording captures mouse moves, button presses/releases and scrolling across
 applications, with monotonic timestamps and absolute desktop coordinates. Each

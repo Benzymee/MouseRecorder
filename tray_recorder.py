@@ -14,6 +14,7 @@ from export_microbot import export_microbot, parse_canvas
 from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
 from generate_java import generate as generate_java, OUTPUT_JAVA
 from analyze_recordings import analyze, write_outputs
+from profile_install import activate_profile
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "recordings"
@@ -57,7 +58,7 @@ class App:
                                        on_scroll=self.on_scroll)
         self.icon = pystray.Icon("MouseRecorder", tray_image(False),
                                  "Mouse Recorder — PAUSED", menu=pystray.Menu(
-            pystray.MenuItem("Start recording", self.start,
+            pystray.MenuItem("Start recording", lambda icon, item: self.start(icon, item),
                              enabled=lambda item: self.recording is None, default=True),
             pystray.MenuItem("Start tagged session", pystray.Menu(
                 *[pystray.MenuItem(label, self.tagged_start(tag),
@@ -75,12 +76,14 @@ class App:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Compile all recordings → my_flows.json", self.compile_flows,
                              enabled=lambda item: self.recording is None),
-            pystray.MenuItem("Analyze recordings and open report", self.analyze_recordings,
+            pystray.MenuItem("Analyze recordings and open report", lambda icon, item: self.analyze_recordings(icon, item),
                              enabled=lambda item: self.recording is None),
             pystray.MenuItem("Analyze one activity", pystray.Menu(
                 *[pystray.MenuItem(label, self.tagged_analysis(tag),
                                    enabled=lambda item: self.recording is None)
                   for label, tag in SESSION_TAGS])),
+            pystray.MenuItem("Use analyzed flows in Ben scripts…", self.activate_flows,
+                             enabled=lambda item: self.recording is None),
             pystray.MenuItem("Exit", self.exit),
         ))
 
@@ -220,6 +223,34 @@ class App:
         def analyze_tag(icon=None, item=None):
             self.analyze_recordings(icon, item, tag=tag)
         return analyze_tag
+
+    def activate_flows(self, icon=None, item=None):
+        def run():
+            import tkinter as tk
+            from tkinter import messagebox
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                source = MICROBOT_EXPORTS / "my_flows-distance.json"
+                destination = MICROBOT_EXPORTS / "my_flows-all.json"
+                if not source.is_file():
+                    messagebox.showerror("No analyzed flows", "First choose Analyze recordings and open report.", parent=root)
+                    return
+                if not messagebox.askyesno(
+                        "Use analyzed flows?",
+                        "Replace my_flows-all.json with your analyzed profile? "
+                        "A backup of the existing file will be kept.\n\n"
+                        "This affects compatible Ben scripts configured for that file. "
+                        "Older plugins use the flows but ignore distance groups.", parent=root):
+                    return
+                backup, count = activate_profile(source, destination)
+                messagebox.showinfo("Profile activated", f"Installed {count} flows.\nBackup: {backup.name if backup else 'none (first install)'}\n\nRestart or reload your script if needed.", parent=root)
+            except Exception as exc:
+                logging.exception("Profile activation failed")
+                messagebox.showerror("Profile activation failed", str(exc), parent=root)
+            finally:
+                root.destroy()
+        threading.Thread(target=run, daemon=True).start()
 
     def analyze_recordings(self, icon=None, item=None, tag=None):
         def run():
