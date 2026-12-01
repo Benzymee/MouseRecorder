@@ -54,16 +54,17 @@ class App:
         self._lock = threading.RLock()
         self.recording = None
         self.last_path = None
+        self._analysis_busy = False
         self.listener = mouse.Listener(on_move=self.on_move,
                                        on_click=self.on_click,
                                        on_scroll=self.on_scroll)
         self.icon = pystray.Icon("MouseRecorder", tray_image(False),
                                  "Mouse Recorder — PAUSED", menu=pystray.Menu(
             pystray.MenuItem("Start recording", lambda icon, item: self.start(icon, item),
-                             enabled=lambda item: self.recording is None, default=True),
+                             enabled=lambda item: self.recording is None and not self._analysis_busy, default=True),
             pystray.MenuItem("Start tagged session", pystray.Menu(
                 *[pystray.MenuItem(label, self.tagged_start(tag),
-                                   enabled=lambda item: self.recording is None)
+                                   enabled=lambda item: self.recording is None and not self._analysis_busy)
                   for label, tag in SESSION_TAGS])),
             pystray.MenuItem("Pause / save recording", self.pause,
                              enabled=lambda item: self.recording is not None),
@@ -74,26 +75,26 @@ class App:
             pystray.MenuItem("Export last session with canvas bounds…", self.export_canvas,
                              enabled=lambda item: self.last_path is not None and self.recording is None),
             pystray.MenuItem("Import Microbot game recording…", self.import_game_recording,
-                             enabled=lambda item: self.recording is None),
+                             enabled=lambda item: self.recording is None and not self._analysis_busy),
             pystray.MenuItem("Open MicroBot exports folder", self.open_microbot_folder),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Compile all recordings → my_flows.json", self.compile_flows,
                              enabled=lambda item: self.recording is None),
             pystray.MenuItem("Analyze recordings and open report", lambda icon, item: self.analyze_recordings(icon, item),
-                             enabled=lambda item: self.recording is None),
+                             enabled=lambda item: self.recording is None and not self._analysis_busy),
             pystray.MenuItem("Analyze one activity", pystray.Menu(
                 *[pystray.MenuItem(label, self.tagged_analysis(tag),
-                                   enabled=lambda item: self.recording is None)
+                                   enabled=lambda item: self.recording is None and not self._analysis_busy)
                   for label, tag in SESSION_TAGS])),
             pystray.MenuItem("Use analyzed flows in Ben scripts…", self.activate_flows,
-                             enabled=lambda item: self.recording is None),
+                             enabled=lambda item: self.recording is None and not self._analysis_busy),
             pystray.MenuItem("Exit", self.exit),
         ))
 
     def update(self):
         active = self.recording is not None
         self.icon.icon = tray_image(active)
-        self.icon.title = "Mouse Recorder — " + ("RECORDING" if active else "PAUSED")
+        self.icon.title = "Mouse Recorder — " + ("RECORDING" if active else "ANALYZING" if self._analysis_busy else "PAUSED")
         self.icon.update_menu()
 
     def tagged_start(self, tag):
@@ -103,7 +104,7 @@ class App:
 
     def start(self, icon=None, item=None, tag=None):
         with self._lock:
-            if self.recording:
+            if self.recording or self._analysis_busy:
                 return
             try:
                 metadata = desktop_metadata()
@@ -285,6 +286,11 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def analyze_recordings(self, icon=None, item=None, tag=None):
+        with self._lock:
+            if self.recording or self._analysis_busy:
+                return
+            self._analysis_busy = True
+        self.update()
         def run():
             try:
                 report, samples = analyze(DATA, tag=tag)
@@ -296,6 +302,10 @@ class App:
             except Exception as exc:
                 logging.exception("Analysis failed")
                 self.icon.notify(str(exc), "Mouse Recorder: analysis failed")
+            finally:
+                with self._lock:
+                    self._analysis_busy = False
+                self.update()
         threading.Thread(target=run, daemon=True).start()
 
     def watch_health(self):
