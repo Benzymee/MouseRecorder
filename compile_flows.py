@@ -136,7 +136,7 @@ def _segment_to_flow_np(seg, n_buckets):
     sums   = np.bincount(idxs, weights=speeds, minlength=n_buckets)
     counts = np.bincount(idxs, minlength=n_buckets)
 
-    buckets = np.where(counts > 0, sums / counts, 0.0)
+    buckets = np.divide(sums, counts, out=np.zeros_like(sums), where=counts > 0)
 
     # Interpolate over empty buckets
     filled_idx = np.where(counts > 0)[0]
@@ -231,33 +231,34 @@ def deduplicate_flows(flows, max_flows, similarity_threshold=15.0):
     Keep at most max_flows representative flows using fast numpy k-means
     when available, greedy clustering otherwise.
     """
-    if not flows:
+    if not flows or max_flows <= 0:
         return []
 
     if _HAVE_NUMPY:
-        return _deduplicate_np(flows, max_flows)
+        return _deduplicate_np(flows, max_flows, similarity_threshold)
     return _deduplicate_greedy(flows, max_flows, similarity_threshold)
 
 
-def _deduplicate_np(flows, max_flows):
+def _deduplicate_np(flows, max_flows, similarity_threshold=15.0):
     """Fast path: pick diverse representatives via greedy farthest-point sampling."""
     import numpy as np
     mat = np.array(flows, dtype=np.float64)   # (N, buckets)
     N = len(mat)
-    if N <= max_flows:
-        reps = list(range(N))
-    else:
-        # Greedy farthest-point: seed with index 0, then always pick the
-        # point whose minimum distance to any chosen rep is largest.
-        chosen = [0]
-        min_dists = np.full(N, np.inf)
-        for _ in range(max_flows - 1):
-            diff = mat - mat[chosen[-1]]
-            d = np.sqrt((diff ** 2).mean(axis=1))
-            min_dists = np.minimum(min_dists, d)
-            min_dists[chosen] = -1
-            chosen.append(int(np.argmax(min_dists)))
-        reps = chosen
+    if max_flows <= 0:
+        return []
+    # Add a representative only while a sufficiently different flow remains.
+    chosen = [0]
+    min_dists = np.full(N, np.inf)
+    for _ in range(min(max_flows, N) - 1):
+        diff = mat - mat[chosen[-1]]
+        d = np.sqrt((diff ** 2).mean(axis=1))
+        min_dists = np.minimum(min_dists, d)
+        min_dists[chosen] = -1
+        candidate = int(np.argmax(min_dists))
+        if min_dists[candidate] < similarity_threshold or min_dists[candidate] <= 0:
+            break
+        chosen.append(candidate)
+    reps = chosen
 
     # Assign every flow to its nearest rep
     rep_mat = mat[reps]                        # (max_flows, buckets)

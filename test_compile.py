@@ -50,6 +50,19 @@ class CompileTests(unittest.TestCase):
         # base and near should merge into 1 cluster
         self.assertEqual(len(result), 2)
 
+    def test_deduplicate_numpy_threshold_and_counts(self):
+        from compile_flows import _HAVE_NUMPY, _deduplicate_np
+        if not _HAVE_NUMPY:
+            self.skipTest("NumPy not installed")
+        flows = [[100.0] * 20, [100.5] * 20, [1.0] * 10 + [200.0] * 10]
+        merged = _deduplicate_np(flows, 10, similarity_threshold=20.0)
+        separate = _deduplicate_np(flows, 10, similarity_threshold=0.1)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(sorted(x["sample_count"] for x in merged), [1, 2])
+        self.assertEqual(len(separate), 3)
+        self.assertEqual(_deduplicate_np(flows, 0), [])
+        self.assertEqual(deduplicate_flows(flows, 0), [])
+
     def test_full_pipeline(self):
         with tempfile.TemporaryDirectory() as folder:
             moves = [(i * 4, i * 3) for i in range(40)]

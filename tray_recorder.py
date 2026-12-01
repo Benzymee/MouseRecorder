@@ -13,6 +13,7 @@ from recording import Recording
 from export_microbot import export_microbot
 from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
 from generate_java import generate as generate_java, OUTPUT_JAVA
+from analyze_recordings import analyze, write_outputs
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "recordings"
@@ -55,6 +56,12 @@ class App:
                                  "Mouse Recorder — PAUSED", menu=pystray.Menu(
             pystray.MenuItem("Start recording", self.start,
                              enabled=lambda item: self.recording is None, default=True),
+            pystray.MenuItem("Start tagged session", pystray.Menu(
+                *[pystray.MenuItem(label, self.tagged_start(tag),
+                                   enabled=lambda item: self.recording is None)
+                  for label, tag in (("OSRS: inventory", "inventory"), ("OSRS: bank", "bank"),
+                                     ("OSRS: Grand Exchange", "grand_exchange"),
+                                     ("OSRS: walking", "walking"), ("OSRS: combat", "combat"))])),
             pystray.MenuItem("Pause / save recording", self.pause,
                              enabled=lambda item: self.recording is not None),
             pystray.Menu.SEPARATOR,
@@ -65,6 +72,8 @@ class App:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Compile all recordings → my_flows.json", self.compile_flows,
                              enabled=lambda item: self.recording is None),
+            pystray.MenuItem("Analyze recordings and open report", self.analyze_recordings,
+                             enabled=lambda item: self.recording is None),
             pystray.MenuItem("Exit", self.exit),
         ))
 
@@ -74,12 +83,21 @@ class App:
         self.icon.title = "Mouse Recorder — " + ("RECORDING" if active else "PAUSED")
         self.icon.update_menu()
 
-    def start(self, icon=None, item=None):
+    def tagged_start(self, tag):
+        def start_tagged(icon=None, item=None):
+            self.start(icon, item, tag=tag)
+        return start_tagged
+
+    def start(self, icon=None, item=None, tag=None):
         with self._lock:
             if self.recording:
                 return
             try:
-                self.recording = Recording(DATA, desktop_metadata())
+                metadata = desktop_metadata()
+                if tag:
+                    metadata["activity"] = "osrs"
+                    metadata["session_tag"] = tag
+                self.recording = Recording(DATA, metadata)
                 self.last_path = self.recording.path
             except Exception as exc:
                 logging.exception("Cannot start recording")
@@ -160,6 +178,19 @@ class App:
         self.pause()
         self.listener.stop()
         self.icon.stop()
+
+    def analyze_recordings(self, icon=None, item=None):
+        def run():
+            try:
+                report, samples = analyze(DATA)
+                write_outputs(report, samples, MICROBOT_EXPORTS)
+                path = MICROBOT_EXPORTS / "mouse-report.html"
+                os.startfile(str(path))
+                self.icon.notify("Analysis complete. Report opened.", "Mouse Recorder")
+            except Exception as exc:
+                logging.exception("Analysis failed")
+                self.icon.notify(str(exc), "Mouse Recorder: analysis failed")
+        threading.Thread(target=run, daemon=True).start()
 
     def watch_health(self):
         while not self._done.wait(1):

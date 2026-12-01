@@ -29,9 +29,41 @@ compiles and generates the Java file but uploads nothing.
 1. Run `Setup.bat` once (requires Python 3.10+ and internet for dependencies).
 2. Double-click `Launch Recorder.bat`.
 3. Find the mouse icon in the tray, possibly under the hidden-icons arrow.
-4. Right-click → **Start recording**. The icon turns red.
+4. Right-click → **Start recording**, or choose **Start tagged session**. The
+   icon turns red. Tags are labels you choose; they do not detect OSRS focus or
+   prevent recording outside the game.
 5. **Pause / save recording** ends the session and turns the icon gray.
 6. **Open recordings folder** shows your files. **Exit** saves and quits.
+
+### Analyze your recordings
+
+With recording paused, choose **Analyze recordings and open report**. The local
+report opens in your browser and shows segment counts, distance groups, sample
+median duration, estimated speed, straightness, overshoot, example normalized
+paths and speed plots.
+The analysis also writes `microbot-exports/mouse-paths.json`, containing sampled
+normalized paths and 20-bucket speed curves grouped as short (<100 px), medium
+(100–399 px), or long (400+ px). Each group retains a reproducible sample of at
+most 2,000 segments; medians and rates describe those samples. Original desktop coordinates are not included
+in those normalized paths. The original raw recordings remain untouched.
+
+The analyzer splits movements after a 250 ms idle gap and on clicks or scrolling,
+skips button-held dragging, and filters very short, sparse, unusually fast, or
+invalid segments. It rejects an entire session when its end record reports dropped
+events. These are heuristic filters, not proof of recording quality: focus changes,
+monitor boundaries are not detected; sessions missing an end record are excluded.
+Distance categories are suggestions, not a calibrated model of your setup.
+
+Analysis can take substantial time for long recordings; it streams each file
+twice and bounds retained path samples. From a command
+line, run `.venv\Scripts\python.exe analyze_recordings.py`. Reports and paths
+are local files; analysis does not replay input or upload data. It also writes
+`my_flows-distance.json` when accepted segments exist. This contains a legacy
+`flows` array and optional distance-group indexes; a bridge must support those
+indexes to select by distance. Empty analysis leaves any previous distance file
+unchanged. The tray compiler still writes `my_flows.json`; if a plugin is
+configured for `my_flows-all.json`, compiling here does not refresh that file.
+The normalized paths are for offline analysis, not replay.
 
 Recording captures mouse moves, button presses/releases and scrolling across
 applications, with monotonic timestamps and absolute desktop coordinates. Each
