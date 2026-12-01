@@ -41,6 +41,12 @@ With recording paused, choose **Analyze recordings and open report**. The local
 report opens in your browser and shows segment counts, distance groups, sample
 median duration, estimated speed, straightness, overshoot, example normalized
 paths and speed plots.
+Choose **Analyze one activity** to include only sessions you labelled with that
+activity. The results go into `microbot-exports/activities/<activity>/` so they
+do not overwrite the all-session report. Previously untagged recordings are
+excluded from activity-specific reports. For command-line analysis, `--tag bank`
+selects a tag and `--min-quality 70` filters by the heuristic quality score;
+use `--output` to choose a separate output folder.
 The analysis also writes `microbot-exports/mouse-paths.json`, containing sampled
 normalized paths and 20-bucket speed curves grouped as short (<100 px), medium
 (100–399 px), or long (400+ px). Each group retains a reproducible sample of at
@@ -149,7 +155,11 @@ been tested. A trajectory-dataset reader or custom integration is still needed.
 Normal exports explicitly mark `coordinateSpace: desktop` and leave canvas
 dimensions/scale unknown. Do NOT directly replay desktop positions in the game.
 For a recording taken with a fixed game-canvas rectangle, export with its real
-desktop origin and dimensions, for example:
+desktop origin and dimensions. The tray option **Export last session with canvas
+bounds…** asks for `left, top, width, height` and writes a separate canvas export
+without overwriting the desktop export. These bounds must be measured for the
+whole session; the application does not automatically locate the canvas. You
+can also use the command line, for example:
 
 ```bat
 .venv\Scripts\python.exe export_microbot.py recordings\YOUR-SESSION.jsonl --canvas 100 200 800 600 --output recordings\canvas-export.jsonl

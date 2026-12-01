@@ -8,12 +8,26 @@ import json
 from pathlib import Path
 
 
+def parse_canvas(text):
+    """Parse a user-supplied desktop rectangle; no canvas location is guessed."""
+    parts = text.replace(",", " ").split()
+    if len(parts) != 4:
+        raise ValueError("Enter four numbers: left, top, width, height")
+    try:
+        canvas = tuple(int(value) for value in parts)
+    except ValueError as exc:
+        raise ValueError("Canvas coordinates must be whole numbers") from exc
+    if canvas[2] <= 0 or canvas[3] <= 0:
+        raise ValueError("Canvas width and height must be positive")
+    return canvas
+
+
 def export_microbot(source, destination=None, canvas=None, client_scale=None):
     source = Path(source)
     destination = Path(destination) if destination else source.with_suffix(".microbot.jsonl")
     if source.resolve() == destination.resolve():
         raise ValueError("Input and output must differ")
-    if canvas and (len(canvas) != 4 or canvas[2] <= 0 or canvas[3] <= 0):
+    if canvas is not None and (len(canvas) != 4 or canvas[2] <= 0 or canvas[3] <= 0):
         raise ValueError("Canvas requires X Y WIDTH HEIGHT with positive dimensions")
     count = 0
     held = set()

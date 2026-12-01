@@ -10,7 +10,7 @@ from pynput import mouse
 import pystray
 
 from recording import Recording
-from export_microbot import export_microbot
+from export_microbot import export_microbot, parse_canvas
 from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
 from generate_java import generate as generate_java, OUTPUT_JAVA
 from analyze_recordings import analyze, write_outputs
@@ -18,6 +18,9 @@ from analyze_recordings import analyze, write_outputs
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "recordings"
 MICROBOT_EXPORTS = ROOT / "microbot-exports"
+SESSION_TAGS = (("Inventory", "inventory"), ("Bank", "bank"),
+                ("Grand Exchange", "grand_exchange"), ("Walking", "walking"),
+                ("Combat", "combat"))
 
 # Create both folders immediately so they're visible from the start.
 DATA.mkdir(parents=True, exist_ok=True)
@@ -59,14 +62,14 @@ class App:
             pystray.MenuItem("Start tagged session", pystray.Menu(
                 *[pystray.MenuItem(label, self.tagged_start(tag),
                                    enabled=lambda item: self.recording is None)
-                  for label, tag in (("OSRS: inventory", "inventory"), ("OSRS: bank", "bank"),
-                                     ("OSRS: Grand Exchange", "grand_exchange"),
-                                     ("OSRS: walking", "walking"), ("OSRS: combat", "combat"))])),
+                  for label, tag in SESSION_TAGS])),
             pystray.MenuItem("Pause / save recording", self.pause,
                              enabled=lambda item: self.recording is not None),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Open recordings folder", self.open_folder),
             pystray.MenuItem("Export last session for MicroBot", self.export_last,
+                             enabled=lambda item: self.last_path is not None and self.recording is None),
+            pystray.MenuItem("Export last session with canvas bounds…", self.export_canvas,
                              enabled=lambda item: self.last_path is not None and self.recording is None),
             pystray.MenuItem("Open MicroBot exports folder", self.open_microbot_folder),
             pystray.Menu.SEPARATOR,
@@ -74,6 +77,10 @@ class App:
                              enabled=lambda item: self.recording is None),
             pystray.MenuItem("Analyze recordings and open report", self.analyze_recordings,
                              enabled=lambda item: self.recording is None),
+            pystray.MenuItem("Analyze one activity", pystray.Menu(
+                *[pystray.MenuItem(label, self.tagged_analysis(tag),
+                                   enabled=lambda item: self.recording is None)
+                  for label, tag in SESSION_TAGS])),
             pystray.MenuItem("Exit", self.exit),
         ))
 
@@ -154,6 +161,36 @@ class App:
         MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
         os.startfile(str(MICROBOT_EXPORTS))
 
+    def export_canvas(self, icon=None, item=None):
+        # A separate Tk thread keeps this optional dialog away from the tray loop.
+        source = self.last_path
+        def run():
+            import tkinter as tk
+            from tkinter import messagebox, simpledialog
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                text = simpledialog.askstring(
+                    "Canvas export",
+                    "Enter the fixed game canvas rectangle in desktop pixels:\n"
+                    "left, top, width, height\n\n"
+                    "Only use bounds measured for this entire recording. "
+                    "Moving, resizing or DPI scaling can invalidate them. "
+                    "This export is not a validated replay macro.", parent=root)
+                if text is None:
+                    return
+                canvas = parse_canvas(text)
+                MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+                dest = MICROBOT_EXPORTS / (source.stem + ".canvas.microbot.jsonl")
+                path, count = export_microbot(source, destination=dest, canvas=canvas)
+                messagebox.showinfo("Canvas export", f"Exported {count} events to {path.name}.", parent=root)
+            except Exception as exc:
+                logging.exception("Canvas export failed")
+                messagebox.showerror("Canvas export failed", str(exc), parent=root)
+            finally:
+                root.destroy()
+        threading.Thread(target=run, daemon=True).start()
+
     def compile_flows(self, icon=None, item=None):
         def _run():
             try:
@@ -179,12 +216,18 @@ class App:
         self.listener.stop()
         self.icon.stop()
 
-    def analyze_recordings(self, icon=None, item=None):
+    def tagged_analysis(self, tag):
+        def analyze_tag(icon=None, item=None):
+            self.analyze_recordings(icon, item, tag=tag)
+        return analyze_tag
+
+    def analyze_recordings(self, icon=None, item=None, tag=None):
         def run():
             try:
-                report, samples = analyze(DATA)
-                write_outputs(report, samples, MICROBOT_EXPORTS)
-                path = MICROBOT_EXPORTS / "mouse-report.html"
+                report, samples = analyze(DATA, tag=tag)
+                output = MICROBOT_EXPORTS / "activities" / tag if tag else MICROBOT_EXPORTS
+                write_outputs(report, samples, output)
+                path = output / "mouse-report.html"
                 os.startfile(str(path))
                 self.icon.notify("Analysis complete. Report opened.", "Mouse Recorder")
             except Exception as exc:

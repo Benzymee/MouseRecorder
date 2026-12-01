@@ -3,10 +3,16 @@ import tempfile
 import unittest
 from pathlib import Path
 from recording import Recording
-from export_microbot import export_microbot
+from export_microbot import export_microbot, parse_canvas
 
 
 class ExportTests(unittest.TestCase):
+    def test_parse_canvas(self):
+        self.assertEqual(parse_canvas("-100, 200, 800, 600"), (-100, 200, 800, 600))
+        self.assertEqual(parse_canvas("0 0 765 503"), (0, 0, 765, 503))
+        for value in ("1 2 3", "0 0 0 1", "a b c d"):
+            with self.assertRaises(ValueError):
+                parse_canvas(value)
     def make_recording(self, folder):
         rec = Recording(folder, {"desktop": {"width": 1920, "height": 1080}})
         rec.add("click", x=110, y=220, button="left", pressed=True)

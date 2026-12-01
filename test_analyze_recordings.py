@@ -12,7 +12,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(reason, "invalid numeric value")
         with tempfile.TemporaryDirectory() as folder:
-            rows = [{"type": "move", "t": i / 10, "x": i * 10, "y": 0} for i in range(4)]
+            rows = [{"type": "meta"}] + [{"type": "move", "t": i / 10, "x": i * 10, "y": 0} for i in range(4)]
             (Path(folder) / "raw.jsonl").write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
             report, _ = analyze(folder)
             self.assertEqual(report["summary"]["counts"]["incomplete_files"], 1)
@@ -35,7 +35,7 @@ class AnalysisTests(unittest.TestCase):
     def test_dropped_session_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "raw.jsonl"
-            rows = [{"type": "move", "t": t, "x": x, "y": 0} for t, x in [(0, 0), (.1, 10), (.2, 20), (.3, 30)]]
+            rows = [{"type": "meta"}] + [{"type": "move", "t": t, "x": x, "y": 0} for t, x in [(0, 0), (.1, 10), (.2, 20), (.3, 30)]]
             rows.append({"type": "end", "dropped": 1})
             path.write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
             report, samples = analyze(folder)
@@ -48,7 +48,7 @@ class AnalysisTests(unittest.TestCase):
     def test_idle_gap_and_drag(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "raw.jsonl"
-            rows = [{"type": "move", "t": t, "x": x, "y": 0} for t, x in [(0, 0), (.1, 10), (.2, 20), (.3, 30), (1, 40), (1.1, 50), (1.2, 60), (1.3, 70)]]
+            rows = [{"type": "meta"}] + [{"type": "move", "t": t, "x": x, "y": 0} for t, x in [(0, 0), (.1, 10), (.2, 20), (.3, 30), (1, 40), (1.1, 50), (1.2, 60), (1.3, 70)]]
             rows.extend([{"type": "click", "pressed": True, "button": "left"}, {"type": "move", "t": 1.4, "x": 90, "y": 0}, {"type": "end", "dropped": 0}])
             path.write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
             report, _ = analyze(folder)
@@ -56,7 +56,7 @@ class AnalysisTests(unittest.TestCase):
 
     def test_bounded_samples_and_distance_export(self):
         with tempfile.TemporaryDirectory() as folder:
-            rows = []
+            rows = [{"type": "meta"}]
             for n in range(5):
                 rows.extend({"type": "move", "t": n + i * .05, "x": i * 10, "y": 0} for i in range(4))
             rows.append({"type": "end", "dropped": 0})
@@ -68,6 +68,16 @@ class AnalysisTests(unittest.TestCase):
             output = json.loads((Path(folder) / "out" / "my_flows-distance.json").read_text())
             self.assertEqual(output["distance_groups"]["short"], [0, 1])
             self.assertEqual(len(output["flows"]), 2)
+
+    def test_tag_and_quality_filters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = [{"type": "meta", "session_tag": "bank"}]
+            rows += [{"type": "move", "t": i * .05, "x": i * 10, "y": 0} for i in range(4)]
+            rows.append({"type": "end", "dropped": 0})
+            (Path(folder) / "raw.jsonl").write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
+            self.assertEqual(analyze(folder, tag="bank")[0]["summary"]["counts"]["accepted_segments"], 1)
+            self.assertEqual(analyze(folder, tag="combat")[0]["summary"]["counts"]["accepted_segments"], 0)
+            self.assertEqual(analyze(folder, tag="bank", min_quality=100)[0]["summary"]["counts"]["accepted_segments"], 0)
 
 
 if __name__ == "__main__":

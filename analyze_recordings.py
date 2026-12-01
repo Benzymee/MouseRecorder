@@ -61,9 +61,9 @@ def analyze_segment(points):
             "flow": [round(float(x), 2) for x in flow]}, None
 
 
-def analyze(folder, gap=0.25, max_per_group=2000):
-    if gap <= 0 or max_per_group < 1:
-        raise ValueError("gap and max_per_group must be positive")
+def analyze(folder, gap=0.25, max_per_group=2000, tag=None, min_quality=0):
+    if gap <= 0 or max_per_group < 1 or not 0 <= min_quality <= 100:
+        raise ValueError("gap and max_per_group must be positive; quality must be 0–100")
     groups = {"short": [], "medium": [], "long": []}
     group_counts = Counter()
     rng = random.Random(7)
@@ -78,18 +78,28 @@ def analyze(folder, gap=0.25, max_per_group=2000):
         held = set()
         dropped = 0
         ended = False
+        metadata = None
         # Validate the end marker before using any part of this session. Two
         # streaming passes avoid retaining a whole recording in memory.
         try:
             with path.open(encoding="utf-8") as stream:
                 for line in stream:
                     row = json.loads(line)
+                    if row.get("type") == "meta" and metadata is None:
+                        metadata = row
                     if row.get("type") == "end":
                         dropped = int(row.get("dropped", 0))
                         ended = True
         except (OSError, ValueError, TypeError, AttributeError):
             counts["file_errors"] += 1
             rejected["unreadable files"] += 1
+            continue
+        if metadata is None:
+            counts["invalid_files"] += 1
+            rejected["missing session metadata"] += 1
+            continue
+        if tag is not None and metadata.get("session_tag") != tag:
+            counts["filtered_files"] += 1
             continue
         counts["dropped_events"] += dropped
         if not ended or dropped:
@@ -101,6 +111,8 @@ def analyze(folder, gap=0.25, max_per_group=2000):
             nonlocal segment
             if segment:
                 result, reason = analyze_segment(segment)
+                if result and result["quality_score"] < min_quality:
+                    result, reason = None, "below minimum quality"
                 if result:
                     key = "short" if result["distance_px"] < 100 else "medium" if result["distance_px"] < 400 else "long"
                     group_counts[key] += 1
@@ -151,6 +163,7 @@ def analyze(folder, gap=0.25, max_per_group=2000):
     counts["accepted_segments"] = sum(group_counts.values())
     counts["sampled_segments"] = len(all_items)
     summary = {"counts": dict(counts), "rejected": dict(rejected),
+               "filter": {"tag": tag, "minimum_quality": min_quality},
                "distance_groups": {k: group_counts[k] for k in groups},
                "median_duration_ms": round(statistics.median(x["duration_ms"] for x in all_items), 2) if all_items else None,
                "median_speed_px_s": round(statistics.median(x["distance_px"] / x["duration_ms"] * 1000 for x in all_items), 2) if all_items else None,
@@ -204,9 +217,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recordings", type=Path, default=Path(__file__).resolve().parent / "recordings")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "microbot-exports")
+    parser.add_argument("--tag", choices=("inventory", "bank", "grand_exchange", "walking", "combat"),
+                        help="Only use sessions explicitly labelled with this activity")
+    parser.add_argument("--min-quality", type=int, default=0, help="Minimum heuristic data-quality score (0–100)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    report, samples = analyze(args.recordings)
+    report, samples = analyze(args.recordings, tag=args.tag, min_quality=args.min_quality)
     write_outputs(report, samples, args.output)
     print(json.dumps(report["summary"], indent=2))
 
