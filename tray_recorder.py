@@ -3,6 +3,7 @@ import ctypes
 import json
 import logging
 import os
+import tempfile
 import threading
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from import_microbot import import_microbot
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "recordings"
 MICROBOT_EXPORTS = ROOT / "microbot-exports"
+SETTINGS = ROOT / "recorder-settings.json"
 SESSION_TAGS = (("Inventory", "inventory"), ("Bank", "bank"),
                 ("Grand Exchange", "grand_exchange"), ("Walking", "walking"),
                 ("Combat", "combat"))
@@ -28,6 +30,48 @@ SESSION_TAGS = (("Inventory", "inventory"), ("Bank", "bank"),
 # Create both folders immediately so they're visible from the start.
 DATA.mkdir(parents=True, exist_ok=True)
 MICROBOT_EXPORTS.mkdir(parents=True, exist_ok=True)
+
+
+def load_area(path=SETTINGS):
+    """Return a validated capture rectangle or None. Never stores window titles."""
+    try:
+        area = json.loads(Path(path).read_text(encoding="utf-8")).get("capture_area")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(area, list) or len(area) != 4:
+        return None
+    if any(type(v) is not int for v in area) or area[2] <= 0 or area[3] <= 0:
+        return None
+    return tuple(area)
+
+
+def save_area(area, path=SETTINGS):
+    if area is not None:
+        if len(area) != 4 or any(type(v) is not int for v in area) or area[2] <= 0 or area[3] <= 0:
+            raise ValueError("Capture area needs whole numbers and positive width/height")
+    path = Path(path)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+            temp = out.name
+            json.dump({"capture_area": list(area) if area else None}, out)
+        os.replace(temp, path)
+        temp = None
+    finally:
+        if temp and os.path.exists(temp):
+            os.unlink(temp)
+    return tuple(area) if area else None
+
+
+def clip_point(area, x, y):
+    """Translate into capture-relative pixels, or None when outside the rectangle."""
+    x, y = int(x), int(y)
+    if area is None:
+        return x, y
+    left, top, width, height = area
+    if not (left <= x < left + width and top <= y < top + height):
+        return None
+    return x - left, y - top
 
 
 def desktop_metadata():
@@ -56,6 +100,8 @@ class App:
         self.recording = None
         self.last_path = None
         self._analysis_busy = False
+        self.area = load_area()
+        self._skipped = 0
         self.listener = mouse.Listener(on_move=self.on_move,
                                        on_click=self.on_click,
                                        on_scroll=self.on_scroll)
@@ -70,6 +116,11 @@ class App:
             pystray.MenuItem("Pause / save recording", self.pause,
                              enabled=lambda item: self.recording is not None),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Set capture area (game canvas)…", self.set_area_dialog,
+                             enabled=lambda item: self.recording is None and not self._analysis_busy),
+            pystray.MenuItem("Clear capture area", self.clear_area,
+                             enabled=lambda item: self.area is not None and self.recording is None
+                             and not self._analysis_busy),
             pystray.MenuItem("Open recordings folder", self.open_folder),
             pystray.MenuItem("Export last session for MicroBot", self.export_last,
                              enabled=lambda item: self.last_path is not None and self.recording is None),
@@ -111,9 +162,16 @@ class App:
                 return
             try:
                 metadata = desktop_metadata()
+                if self.area:
+                    metadata["capture_area"] = {"origin": [self.area[0], self.area[1]],
+                                                "width": self.area[2], "height": self.area[3],
+                                                "coordinateSpace": "canvas"}
+                else:
+                    metadata["capture_area"] = None
                 if tag:
                     metadata["activity"] = "osrs"
                     metadata["session_tag"] = tag
+                self._skipped = 0
                 self.recording = Recording(DATA, metadata)
                 self.last_path = self.recording.path
             except Exception as exc:
@@ -133,12 +191,21 @@ class App:
             elif recording.dropped:
                 self.icon.notify(f"Saved, but {recording.dropped} events were dropped.",
                                  "Mouse Recorder")
+            elif self.area and self._skipped:
+                self.icon.notify(f"Saved. {self._skipped} events outside the capture area were ignored.",
+                                 "Mouse Recorder")
         self.update()
 
     def emit(self, kind, **fields):
         with self._lock:
-            if self.recording:
-                self.recording.add(kind, **fields)
+            if not self.recording:
+                return
+            point = clip_point(self.area, fields.get("x", 0), fields.get("y", 0))
+            if point is None:
+                self._skipped += 1
+                return
+            fields["x"], fields["y"] = point
+            self.recording.add(kind, **fields)
 
     def on_move(self, x, y):
         self.emit("move", x=int(x), y=int(y))
@@ -148,6 +215,32 @@ class App:
 
     def on_scroll(self, x, y, dx, dy):
         self.emit("scroll", x=int(x), y=int(y), dx=dx, dy=dy)
+
+    def set_area_dialog(self, icon=None, item=None):
+        def body(root, messagebox, filedialog, simpledialog):
+            text = simpledialog.askstring(
+                "Capture area",
+                "Enter the fixed game canvas rectangle in desktop pixels:\n"
+                "left, top, width, height\n\n"
+                "Only events inside it are recorded, stored relative to its corner. "
+                "Window titles are never read. Move or resize the game and you must "
+                "set the area again.", parent=root)
+            if text is None:
+                return
+            area = parse_canvas(text)
+            self.area = save_area(area)
+            messagebox.showinfo("Capture area", "Saved " + str(self.area)
+                                + ".\n\nIt applies to the next recording.", parent=root)
+
+        self._run_dialog("Capture area", body)
+
+    def clear_area(self, icon=None, item=None):
+        try:
+            self.area = save_area(None)
+            self.icon.notify("Full desktop will be recorded.", "Mouse Recorder")
+        except Exception as exc:
+            logging.exception("Cannot clear capture area")
+            self.icon.notify(str(exc), "Mouse Recorder: capture area")
 
     def open_folder(self, icon=None, item=None):
         DATA.mkdir(parents=True, exist_ok=True)

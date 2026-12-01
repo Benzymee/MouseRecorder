@@ -60,6 +60,18 @@ class ExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_microbot(source, destination=export_folder / "bad.jsonl", canvas=(0, 0, 0, 10))
 
+    def test_capture_area_recording_rejects_second_canvas(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = Recording(folder, {"capture_area": {"origin": [0, 0], "width": 765,
+                                                      "height": 503, "coordinateSpace": "canvas"}})
+            rec.add("move", x=10, y=10)
+            rec.close()
+            with self.assertRaises(ValueError):
+                export_microbot(rec.path, destination=Path(folder) / "out.jsonl",
+                                canvas=(0, 0, 765, 503))
+            dest, count = export_microbot(rec.path, destination=Path(folder) / "plain.jsonl")
+            self.assertEqual(count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

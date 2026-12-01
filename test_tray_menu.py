@@ -23,6 +23,7 @@ class TrayMenuTests(unittest.TestCase):
         from unittest.mock import patch
         from tray_recorder import App
         app = App()
+        app.area = None
         with tempfile.TemporaryDirectory() as folder:
             with patch("tray_recorder.DATA", Path(folder)):
                 app.start(tag="bank")
@@ -44,6 +45,58 @@ class TrayMenuTests(unittest.TestCase):
             app.start()
         recording.assert_not_called()
         self.assertIsNone(app.recording)
+
+    def test_capture_area_clips_and_translates(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from tray_recorder import App
+        app = App()
+        app.area = (100, 200, 300, 150)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch("tray_recorder.DATA", Path(folder)):
+                app.start()
+                app.on_move(150, 250)          # inside -> 50,50
+                app.on_move(50, 50)            # outside
+                app.on_click(400, 350, type("B", (), {"name": "left"})(), True)   # edge, outside
+                app.on_scroll(120, 220, 0, -1)  # inside -> 20,20
+                app.pause()
+            rows = [json.loads(line) for line in app.last_path.read_text().splitlines()]
+        self.assertEqual(rows[0]["capture_area"]["coordinateSpace"], "canvas")
+        self.assertEqual(rows[0]["capture_area"]["width"], 300)
+        body = rows[1:-1]
+        self.assertEqual([(r["type"], r["x"], r["y"]) for r in body],
+                         [("move", 50, 50), ("scroll", 20, 20)])
+        self.assertEqual(app._skipped, 2)
+
+    def test_area_persistence_and_validation(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from tray_recorder import load_area, save_area
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            self.assertIsNone(load_area(path))
+            self.assertEqual(save_area((10, 20, 300, 200), path), (10, 20, 300, 200))
+            self.assertEqual(load_area(path), (10, 20, 300, 200))
+            self.assertEqual(json.loads(path.read_text())["capture_area"], [10, 20, 300, 200])
+            self.assertIsNone(save_area(None, path))
+            self.assertIsNone(load_area(path))
+            for bad in ((0, 0, 0, 10), (0, 0, 10.5, 10), (1, 2, 3), ("1", 2, 3, 4)):
+                with self.assertRaises(ValueError):
+                    save_area(bad, path)
+
+    def test_area_survives_malformed_settings(self):
+        import tempfile
+        from pathlib import Path
+        from tray_recorder import load_area
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_text("not json")
+            self.assertIsNone(load_area(path))
+            path.write_text('{"capture_area": [0, 0, -5, 10]}')
+            self.assertIsNone(load_area(path))
 
 
 if __name__ == "__main__":

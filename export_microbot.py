@@ -37,6 +37,10 @@ def export_microbot(source, destination=None, canvas=None, client_scale=None):
         if meta.get("type") != "meta":
             raise ValueError("Missing recording metadata")
         desktop = meta.get("desktop", {})
+        capture = meta.get("capture_area") or {}
+        if canvas is not None and capture.get("coordinateSpace") == "canvas":
+            raise ValueError("This recording already uses capture-relative coordinates; "
+                             "do not pass --canvas again")
         session = meta.get("sessionId", source.stem)
         started = meta["startedAtEpochMs"]
         # Exclusive creation: never overwrite an earlier export.

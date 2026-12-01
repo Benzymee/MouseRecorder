@@ -35,6 +35,27 @@ compiles and generates the Java file but uploads nothing.
 5. **Pause / save recording** ends the session and turns the icon gray.
 6. **Open recordings folder** shows your files. **Exit** saves and quits.
 
+### Record only the game area
+
+Choose **Set capture area (game canvas)…** and enter the game canvas rectangle in
+desktop pixels as `left, top, width, height`. From then on:
+
+* only events inside that rectangle are stored, translated so its top-left corner
+  is `0,0`;
+* the session metadata records the rectangle and
+  `coordinateSpace: canvas`;
+* the rectangle is saved in `recorder-settings.json` and reused by later sessions;
+* **Clear capture area** returns to full-desktop recording.
+
+The recorder never reads window titles, so it cannot find the canvas itself: you
+supply the numbers, and moving, resizing or DPI-rescaling the game invalidates
+them (set the area again). Events outside the area are ignored rather than
+recorded, and the save notification reports how many were skipped. Canvas-aware
+sessions analyse normally and do not need the canvas export step; that export
+rejects a second rectangle rather than subtracting twice. Recording only the
+canvas still cannot capture OSRS menu entries or game state — use the Microbot
+import for that.
+
 ### Analyze your recordings
 
 With recording paused, choose **Analyze recordings and open report**. The local
