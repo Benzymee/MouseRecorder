@@ -50,7 +50,9 @@ in those normalized paths. The original raw recordings remain untouched.
 The analyzer splits movements after a 250 ms idle gap and on clicks or scrolling,
 skips button-held dragging, and filters very short, sparse, unusually fast, or
 invalid segments. It rejects an entire session when its end record reports dropped
-events. These are heuristic filters, not proof of recording quality: focus changes,
+events. The 0–100 quality score is a heuristic based on sample count, timing gaps
+and path length; it is not a measure of human likeness. Correction and overshoot
+are approximate geometric indicators. These filters cannot prove data quality: focus changes,
 monitor boundaries are not detected; sessions missing an end record are excluded.
 Distance categories are suggestions, not a calibrated model of your setup.
 

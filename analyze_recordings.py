@@ -48,10 +48,16 @@ def analyze_segment(points):
     flow = segment_to_flow(points, 20)
     if flow is None:
         return None, "invalid flow"
+    intervals = [b[0] - a[0] for a, b in zip(points, points[1:])]
+    # A data-completeness indicator, not a measure of human likeness.
+    quality = min(100, round(50 + min(30, len(points) * 2)
+                             + (10 if max(intervals) < 0.1 else 0)
+                             + (10 if displacement / length >= 0.4 else 0)))
+    correction = any(b[1] < a[1] - 0.02 for a, b in zip(normalized, normalized[1:]))
     return {"distance_px": round(displacement, 2), "duration_ms": round(duration * 1000, 2),
             "straightness": round(displacement / length, 4),
             "overshoot": any(p[1] > 1.02 for p in normalized),
-            "quality": "accepted", "points": normalized,
+            "correction": correction, "quality_score": quality, "points": normalized,
             "flow": [round(float(x), 2) for x in flow]}, None
 
 
@@ -149,7 +155,8 @@ def analyze(folder, gap=0.25, max_per_group=2000):
                "median_duration_ms": round(statistics.median(x["duration_ms"] for x in all_items), 2) if all_items else None,
                "median_speed_px_s": round(statistics.median(x["distance_px"] / x["duration_ms"] * 1000 for x in all_items), 2) if all_items else None,
                "median_straightness": round(statistics.median(x["straightness"] for x in all_items), 4) if all_items else None,
-               "overshoot_fraction": round(sum(x["overshoot"] for x in all_items) / len(all_items), 4) if all_items else None}
+               "overshoot_fraction": round(sum(x["overshoot"] for x in all_items) / len(all_items), 4) if all_items else None,
+               "correction_fraction": round(sum(x["correction"] for x in all_items) / len(all_items), 4) if all_items else None}
     return {"version": 1, "summary": summary, "groups": groups}, samples
 
 

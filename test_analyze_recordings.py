@@ -24,6 +24,13 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["points"][0], [0, 0, 0])
         self.assertEqual(result["points"][-1], [1, 1, 0])
         self.assertEqual(len(result["flow"]), 20)
+        self.assertGreaterEqual(result["quality_score"], 0)
+        self.assertLessEqual(result["quality_score"], 100)
+
+    def test_correction_indicator(self):
+        result, _ = analyze_segment([(0, 0, 0), (.1, 20, 0), (.2, 40, 0), (.3, 35, 0)])
+        self.assertTrue(result["overshoot"])
+        self.assertTrue(result["correction"])
 
     def test_dropped_session_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
