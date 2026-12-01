@@ -62,8 +62,8 @@ are approximate geometric indicators. These filters cannot prove data quality: f
 monitor boundaries are not detected; sessions missing an end record are excluded.
 Distance categories are suggestions, not a calibrated model of your setup.
 
-Analysis can take substantial time for long recordings; it streams each file
-twice and bounds retained path samples. From a command
+Analysis can take substantial time for long recordings; it checks each session's
+header and final record, then streams its body once. From a command
 line, run `.venv\Scripts\python.exe analyze_recordings.py`. Reports and paths
 are local files; analysis does not replay input or upload data. It also writes
 `my_flows-distance.json` when accepted segments exist. This contains a legacy

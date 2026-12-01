@@ -79,17 +79,27 @@ def analyze(folder, gap=0.25, max_per_group=2000, tag=None, min_quality=0):
         dropped = 0
         ended = False
         metadata = None
-        # Validate the end marker before using any part of this session. Two
-        # streaming passes avoid retaining a whole recording in memory.
+        # Check the header and footer only, then stream the body once. The end
+        # record is the last line, so a full pre-pass would double the I/O.
         try:
             with path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    row = json.loads(line)
-                    if row.get("type") == "meta" and metadata is None:
-                        metadata = row
-                    if row.get("type") == "end":
-                        dropped = int(row.get("dropped", 0))
-                        ended = True
+                first = stream.readline()
+                metadata = json.loads(first)
+                if metadata.get("type") != "meta":
+                    metadata = None
+            with path.open("rb") as stream:
+                stream.seek(0, os.SEEK_END)
+                size = stream.tell()
+                stream.seek(max(0, size - 4096))
+                tail = stream.read().decode("utf-8", errors="replace").splitlines()
+            for line in reversed(tail):
+                if not line.startswith("{"):
+                    continue
+                row = json.loads(line)
+                if row.get("type") == "end":
+                    dropped = int(row.get("dropped", 0))
+                    ended = True
+                    break
         except (OSError, ValueError, TypeError, AttributeError):
             counts["file_errors"] += 1
             rejected["unreadable files"] += 1
