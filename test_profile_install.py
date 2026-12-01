@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from profile_install import activate_profile, ensure_current_analysis
+from profile_install import activate_profile, ensure_current_analysis, set_apply_shape
 
 
 class ActivateProfileTests(unittest.TestCase):
@@ -20,6 +20,20 @@ class ActivateProfileTests(unittest.TestCase):
             report.write_text(json.dumps({"summary": {"counts": {"sampled_segments": 2}}}))
             with self.assertRaises(ValueError):
                 ensure_current_analysis(profile, report)
+
+    def test_toggle_shape_requires_curves_and_preserves_flows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "profile.json"
+            path.write_text(json.dumps({"flows": [[10, 20]], "shape_curves": {"all": [[0, 0], [1, 0.1]]}}))
+            self.assertTrue(set_apply_shape(path, True))
+            data = json.loads(path.read_text())
+            self.assertTrue(data["apply_shape"])
+            self.assertEqual(data["flows"], [[10, 20]])
+            self.assertFalse(set_apply_shape(path, False))
+            path.write_text(json.dumps({"flows": [[10, 20]]}))
+            with self.assertRaises(ValueError):
+                set_apply_shape(path, True)
+            self.assertEqual(json.loads(path.read_text()), {"flows": [[10, 20]]})
 
     def test_backup_and_atomic_install(self):
         with tempfile.TemporaryDirectory() as folder:

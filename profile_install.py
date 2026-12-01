@@ -19,6 +19,41 @@ def ensure_current_analysis(source, report_path):
         raise ValueError("Profile does not match the latest report; run analysis again")
 
 
+def set_apply_shape(path, enabled):
+    """Flip the opt-in recorded-shape flag in an installed profile without touching flows."""
+    path = Path(path)
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(profile.get("shape_curves"), dict) or not profile["shape_curves"]:
+        raise ValueError("This profile has no recorded shape curves; run analysis again")
+    for name, curve in profile["shape_curves"].items():
+        if not isinstance(curve, list) or not 2 <= len(curve) <= 64:
+            raise ValueError("Invalid shape curve " + name)
+        last = -1.0
+        for point in curve:
+            if not isinstance(point, list) or len(point) != 2:
+                raise ValueError("Invalid shape point")
+            u, v = point
+            if any(isinstance(v2, bool) or not isinstance(v2, (int, float)) or not math.isfinite(v2) for v2 in (u, v)):
+                raise ValueError("Invalid shape number")
+            if not 0 <= u <= 1 or u < last or abs(v) > 0.5:
+                raise ValueError("Shape curve is out of range")
+            last = u
+    profile["apply_shape"] = bool(enabled)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+            temp = out.name
+            json.dump(profile, out, separators=(",", ":"), allow_nan=False)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+        temp = None
+    finally:
+        if temp and os.path.exists(temp):
+            os.unlink(temp)
+    return bool(enabled)
+
+
 def activate_profile(source, destination):
     source, destination = Path(source), Path(destination)
     if source.resolve() == destination.resolve():
@@ -44,6 +79,25 @@ def activate_profile(source, destination):
     mix = profile.get("original_flow_fraction", 0)
     if isinstance(mix, bool) or not isinstance(mix, (int, float)) or not math.isfinite(mix) or not 0 <= mix <= .5:
         raise ValueError("Original-flow fraction must be between 0 and 0.5")
+    if "apply_shape" in profile and not isinstance(profile["apply_shape"], bool):
+        raise ValueError("apply_shape must be true or false")
+    shapes = profile.get("shape_curves")
+    if shapes is not None:
+        if not isinstance(shapes, dict):
+            raise ValueError("Invalid shape curves")
+        for name, curve in shapes.items():
+            if not isinstance(curve, list) or not 2 <= len(curve) <= 64:
+                raise ValueError("Invalid shape curve " + str(name))
+            last = -1.0
+            for point in curve:
+                if not isinstance(point, list) or len(point) != 2:
+                    raise ValueError("Invalid shape point")
+                u, v = point
+                if any(isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) for n in (u, v)):
+                    raise ValueError("Invalid shape number")
+                if not 0 <= u <= 1 or u < last or abs(v) > 0.5:
+                    raise ValueError("Shape curve is out of range")
+                last = u
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     backup = None

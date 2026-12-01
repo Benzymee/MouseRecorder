@@ -191,20 +191,50 @@ def write_report(report, samples, path):
     Path(path).write_text('<!doctype html><meta charset="utf-8"><title>Mouse recording report</title><style>body{font:16px system-ui;max-width:900px;margin:2em auto;padding:0 1em}svg{max-width:100%;background:#f3f6fa}pre{white-space:pre-wrap}</style><h1>Mouse recording report</h1><p>Local analysis only. Paths are normalized; no input is replayed.</p><pre>' + html.escape(json.dumps(report["summary"], indent=2)) + '</pre><h2>Example normalized paths</h2>' + ''.join(rows), encoding="utf-8")
 
 
+def shape_curve(items, bins=11):
+    """Average sideways offset by progress along the straight line (0..1)."""
+    sums = [0.0] * bins
+    counts = [0] * bins
+    for item in items:
+        for _t, u, v in item["points"]:
+            # Progress can exceed 1 on an overshoot; fold it into the last bin.
+            index = min(bins - 1, max(0, int(round(min(max(u, 0.0), 1.0) * (bins - 1)))))
+            sums[index] += v
+            counts[index] += 1
+    if not any(counts):
+        return []
+    last = 0.0
+    curve = []
+    for index in range(bins):
+        if counts[index]:
+            last = sums[index] / counts[index]
+        curve.append([round(index / (bins - 1), 3), round(last, 5)])
+    return curve
+
+
 def write_outputs(report, samples, output):
     """Write bounded analysis and a backwards-compatible opt-in flow export."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    flows, bins = [], {}
+    flows, bins, shapes = [], {}, {}
     for name, items in report["groups"].items():
         bins[name] = []
         for item in items:
             bins[name].append(len(flows))
             flows.append(item["flow"])
+        curve = shape_curve(items)
+        if curve:
+            shapes[name] = curve
+    everything = [item for items in report["groups"].values() for item in items]
+    overall = shape_curve(everything)
+    if overall:
+        shapes["all"] = overall
     if flows:
         payload = {"version": 2, "source": "MouseRecorder sampled analysis",
                    "flows": flows, "distance_groups": bins,
                    "original_flow_fraction": 0.05,
+                   "apply_shape": False,
+                   "shape_curves": shapes,
                    "stats": report["summary"]}
         # Never expose a partially written dataset to a running client.
         temp = None

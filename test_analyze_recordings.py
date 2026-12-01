@@ -69,6 +69,19 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(output["distance_groups"]["short"], [0, 1])
             self.assertEqual(len(output["flows"]), 2)
             self.assertEqual(output["original_flow_fraction"], 0.05)
+            self.assertFalse(output["apply_shape"])
+            self.assertEqual(len(output["shape_curves"]["short"]), 11)
+            self.assertIn("all", output["shape_curves"])
+
+    def test_shape_curve_averages_sideways_offset(self):
+        from analyze_recordings import shape_curve
+        items = [{"points": [[0, 0, 0.0], [1, 1, 0.2]]},
+                 {"points": [[0, 0, 0.0], [1, 1, 0.4]]}]
+        curve = shape_curve(items)
+        self.assertEqual(curve[0], [0.0, 0.0])
+        self.assertEqual(curve[-1], [1.0, 0.3])
+        self.assertEqual(len(curve), 11)
+        self.assertEqual(shape_curve([]), [])
 
     def test_tag_and_quality_filters(self):
         with tempfile.TemporaryDirectory() as folder:

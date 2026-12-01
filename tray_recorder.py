@@ -1,5 +1,6 @@
 """Visible, opt-in Windows tray recorder. Captures mouse input only."""
 import ctypes
+import json
 import logging
 import os
 import threading
@@ -14,7 +15,7 @@ from export_microbot import export_microbot, parse_canvas
 from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
 from generate_java import generate as generate_java, OUTPUT_JAVA
 from analyze_recordings import analyze, write_outputs
-from profile_install import activate_profile, ensure_current_analysis
+from profile_install import activate_profile, ensure_current_analysis, set_apply_shape
 from import_microbot import import_microbot
 
 ROOT = Path(__file__).resolve().parent
@@ -87,6 +88,8 @@ class App:
                                    enabled=lambda item: self.recording is None and not self._analysis_busy)
                   for label, tag in SESSION_TAGS])),
             pystray.MenuItem("Use analyzed flows in Ben scripts…", self.activate_flows,
+                             enabled=lambda item: self.recording is None and not self._analysis_busy),
+            pystray.MenuItem("Apply recorded movement shape", self.toggle_shape,
                              enabled=lambda item: self.recording is None and not self._analysis_busy),
             pystray.MenuItem("Exit", self.exit),
         ))
@@ -281,6 +284,40 @@ class App:
             except Exception as exc:
                 logging.exception("Profile activation failed")
                 messagebox.showerror("Profile activation failed", str(exc), parent=root)
+            finally:
+                root.destroy()
+        threading.Thread(target=run, daemon=True).start()
+
+    def toggle_shape(self, icon=None, item=None):
+        def run():
+            import tkinter as tk
+            from tkinter import messagebox
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                target = MICROBOT_EXPORTS / "my_flows-all.json"
+                if not target.is_file():
+                    messagebox.showerror("No profile", "Activate an analyzed profile first.", parent=root)
+                    return
+                current = False
+                try:
+                    current = bool(json.loads(target.read_text(encoding="utf-8")).get("apply_shape"))
+                except (OSError, ValueError):
+                    pass
+                if not messagebox.askyesno(
+                        "Recorded movement shape",
+                        ("Turn OFF" if current else "Turn ON") + " recorded curve shape for movements?\n\n"
+                        "This changes only how far a movement bows away from the straight line, "
+                        "using your recorded average. It does not replay positions or clicks. "
+                        "It is an opt-in extra and has not been verified in game; turn it off "
+                        "if movement looks wrong.", parent=root):
+                    return
+                state = set_apply_shape(target, not current)
+                messagebox.showinfo("Movement shape", ("Enabled." if state else "Disabled.")
+                                    + "\n\nReload the script or restart Microbot to apply.", parent=root)
+            except Exception as exc:
+                logging.exception("Shape toggle failed")
+                messagebox.showerror("Movement shape failed", str(exc), parent=root)
             finally:
                 root.destroy()
         threading.Thread(target=run, daemon=True).start()

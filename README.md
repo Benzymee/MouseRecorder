@@ -88,6 +88,16 @@ file, then replaces it atomically. No profile is activated automatically. Reload
 the relevant script if necessary; it must have custom mouse data enabled. Older
 plugins may use the flat flows but ignore distance groups and mix settings.
 
+**Apply recorded movement shape** toggles the optional `apply_shape` flag in that
+installed profile. The analysis also stores short/medium/long average sideways
+offset curves (`shape_curves`), measured as a fraction of move distance against
+progress along the straight line. A compatible bridge turns those into the same
+bow Microbot's sine provider produces, capped at 12% of the distance, while the
+per-movement random sign still varies. It is not a replay of recorded positions,
+does not move to recorded coordinates, and has **not been verified in game**;
+leave it off, or turn it off if a movement looks wrong. Changing the flag needs a
+script reload or client restart.
+
 ### Import game-specific recordings
 
 To include actual OSRS canvas events, first stop Microbot's **Mouse Macro
