@@ -8,6 +8,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+def ensure_current_analysis(source, report_path):
+    """Do not activate a stale export after a newer empty or failed analysis."""
+    profile = json.loads(Path(source).read_text(encoding="utf-8"))
+    report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    summary = report.get("summary", {})
+    if not summary.get("counts", {}).get("sampled_segments"):
+        raise ValueError("Latest analysis has no usable segments; no profile was activated")
+    if profile.get("stats") != summary:
+        raise ValueError("Profile does not match the latest report; run analysis again")
+
+
 def activate_profile(source, destination):
     source, destination = Path(source), Path(destination)
     if source.resolve() == destination.resolve():

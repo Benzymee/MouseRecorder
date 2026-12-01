@@ -13,6 +13,7 @@ class TrayMenuTests(unittest.TestCase):
         self.assertIn("Analyze recordings and open report", labels)
         self.assertIn("Export last session with canvas bounds…", labels)
         self.assertIn("Use analyzed flows in Ben scripts…", labels)
+        self.assertIn("Import Microbot game recording…", labels)
 
 
 if __name__ == "__main__":

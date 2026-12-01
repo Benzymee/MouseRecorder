@@ -14,7 +14,8 @@ from export_microbot import export_microbot, parse_canvas
 from compile_flows import compile_flows, RECORDINGS, OUTPUT, BUCKETS, MAX_FLOWS, MIN_DIST_PX
 from generate_java import generate as generate_java, OUTPUT_JAVA
 from analyze_recordings import analyze, write_outputs
-from profile_install import activate_profile
+from profile_install import activate_profile, ensure_current_analysis
+from import_microbot import import_microbot
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "recordings"
@@ -72,6 +73,8 @@ class App:
                              enabled=lambda item: self.last_path is not None and self.recording is None),
             pystray.MenuItem("Export last session with canvas bounds…", self.export_canvas,
                              enabled=lambda item: self.last_path is not None and self.recording is None),
+            pystray.MenuItem("Import Microbot game recording…", self.import_game_recording,
+                             enabled=lambda item: self.recording is None),
             pystray.MenuItem("Open MicroBot exports folder", self.open_microbot_folder),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Compile all recordings → my_flows.json", self.compile_flows,
@@ -194,6 +197,34 @@ class App:
                 root.destroy()
         threading.Thread(target=run, daemon=True).start()
 
+    def import_game_recording(self, icon=None, item=None):
+        def run():
+            import tkinter as tk
+            from tkinter import filedialog, messagebox
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                messagebox.showinfo("Import Microbot recording",
+                    "First stop Microbot's Mouse Macro Recorder. Select its finished JSONL file. "
+                    "The import copies data locally and does not replay input.", parent=root)
+                source = filedialog.askopenfilename(parent=root, title="Select a Microbot JSONL recording",
+                    initialdir=str(Path.home() / ".runelite" / "mouse-macro-recordings"),
+                    filetypes=[("JSONL recordings", "*.jsonl"), ("All files", "*.*")])
+                if not source:
+                    return
+                include = messagebox.askyesno("Include game context?",
+                    "Include recorded menu entries and modifier keys? These may contain sensitive "
+                    "game information. Choose No for movement and button events only.", parent=root)
+                path, count = import_microbot(source, DATA, include_context=include)
+                messagebox.showinfo("Import complete", f"Imported {count} events to {path.name}.\n\n"
+                    "Run Analyze recordings to include it. Microbot's source has no dropped-event counter.", parent=root)
+            except Exception as exc:
+                logging.exception("Microbot import failed")
+                messagebox.showerror("Import failed", str(exc), parent=root)
+            finally:
+                root.destroy()
+        threading.Thread(target=run, daemon=True).start()
+
     def compile_flows(self, icon=None, item=None):
         def _run():
             try:
@@ -236,6 +267,7 @@ class App:
                 if not source.is_file():
                     messagebox.showerror("No analyzed flows", "First choose Analyze recordings and open report.", parent=root)
                     return
+                ensure_current_analysis(source, MICROBOT_EXPORTS / "mouse-paths.json")
                 if not messagebox.askyesno(
                         "Use analyzed flows?",
                         "Replace my_flows-all.json with your analyzed profile? "

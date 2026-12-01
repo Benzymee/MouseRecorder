@@ -98,6 +98,8 @@ def analyze(folder, gap=0.25, max_per_group=2000, tag=None, min_quality=0):
             counts["invalid_files"] += 1
             rejected["missing session metadata"] += 1
             continue
+        if metadata.get("captureLoss"):
+            counts["files_with_unknown_source_loss"] += 1
         if tag is not None and metadata.get("session_tag") != tag:
             counts["filtered_files"] += 1
             continue
@@ -135,10 +137,15 @@ def analyze(folder, gap=0.25, max_per_group=2000, tag=None, min_quality=0):
                     if kind == "move":
                         counts["move_events"] += 1
                         p = (float(row["t"]), float(row["x"]), float(row["y"]))
-                        if segment and (p[0] <= segment[-1][0] or p[0] - segment[-1][0] >= gap):
+                        if segment and (p[0] < segment[-1][0] or p[0] - segment[-1][0] >= gap):
                             finish()
                         if not held:
-                            segment.append(p)
+                            if segment and p[0] == segment[-1][0]:
+                                # Millisecond-resolution client exports can contain
+                                # several samples at the same timestamp. Keep the last.
+                                segment[-1] = p
+                            else:
+                                segment.append(p)
                             if len(segment) >= 10000:
                                 finish()
                     elif kind == "click":

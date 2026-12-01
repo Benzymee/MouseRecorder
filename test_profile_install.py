@@ -2,10 +2,25 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from profile_install import activate_profile
+from profile_install import activate_profile, ensure_current_analysis
 
 
 class ActivateProfileTests(unittest.TestCase):
+    def test_stale_and_empty_analysis_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            profile, report = root / "profile.json", root / "report.json"
+            summary = {"counts": {"sampled_segments": 1}}
+            profile.write_text(json.dumps({"stats": summary}))
+            report.write_text(json.dumps({"summary": summary}))
+            ensure_current_analysis(profile, report)
+            report.write_text(json.dumps({"summary": {"counts": {"sampled_segments": 0}}}))
+            with self.assertRaises(ValueError):
+                ensure_current_analysis(profile, report)
+            report.write_text(json.dumps({"summary": {"counts": {"sampled_segments": 2}}}))
+            with self.assertRaises(ValueError):
+                ensure_current_analysis(profile, report)
+
     def test_backup_and_atomic_install(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

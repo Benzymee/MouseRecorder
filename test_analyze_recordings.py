@@ -80,6 +80,15 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(analyze(folder, tag="combat")[0]["summary"]["counts"]["accepted_segments"], 0)
             self.assertEqual(analyze(folder, tag="bank", min_quality=100)[0]["summary"]["counts"]["accepted_segments"], 0)
 
+    def test_equal_timestamps_keep_last_point(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = [{"type": "meta"}]
+            rows += [{"type": "move", "t": t, "x": x, "y": 0} for t, x in [(0, 0), (.1, 8), (.1, 10), (.2, 20), (.3, 30)]]
+            rows.append({"type": "end", "dropped": 0})
+            (Path(folder) / "raw.jsonl").write_text("\n".join(json.dumps(x) for x in rows), encoding="utf-8")
+            report, _ = analyze(folder)
+            self.assertEqual(report["summary"]["counts"]["accepted_segments"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,10 @@ indexes to select by distance. Empty analysis leaves any previous distance file
 unchanged. The tray compiler still writes `my_flows.json`; if a plugin is
 configured for `my_flows-all.json`, compiling here does not refresh that file.
 The normalized paths are for offline analysis, not replay.
+To inspect how one recorded shape would transform between two points, run, for
+example, `.venv\Scripts\python.exe preview_path.py microbot-exports\mouse-paths.json
+--group medium --index 0 --start 0 0 --end 300 200`. It prints reconstructed
+coordinates and relative timestamps; it does not move the cursor or click.
 The distance export requests a 5% mix from the original flow manager via
 `original_flow_fraction`; only bridges supporting that optional field use it.
 The original manager may itself be custom. Change the value from 0 to 0.5 before
@@ -83,6 +87,24 @@ The recorder validates the profile, saves a timestamped backup of the existing
 file, then replaces it atomically. No profile is activated automatically. Reload
 the relevant script if necessary; it must have custom mouse data enabled. Older
 plugins may use the flat flows but ignore distance groups and mix settings.
+
+### Import game-specific recordings
+
+To include actual OSRS canvas events, first stop Microbot's **Mouse Macro
+Recorder**, then select **Import Microbot game recording…** in this tray app
+and choose its finished JSONL file. Microbot's recorder provides canvas-relative
+coordinates and game menu context; the desktop recorder does not. The import
+dialog asks whether to include menu entries and modifier state, which can reveal
+sensitive in-game information. Choosing No omits those fields. Imported files
+stay local, are included in all-session analysis, and are not automatically
+tagged. Microbot's source does not record a dropped-event counter, so import
+cannot establish whether its original capture lost events; the report counts
+these sessions separately. Do not import the same session twice. Source files
+must be fully stopped before import; changing files are rejected where detected.
+
+The CLI equivalent is `python import_microbot.py PATH`, optionally with
+`--include-context` and `--tag bank`. A source recorded while a script was active
+may include automated events; neither recorder proves who generated an event.
 
 Recording captures mouse moves, button presses/releases and scrolling across
 applications, with monotonic timestamps and absolute desktop coordinates. Each
